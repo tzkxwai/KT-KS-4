@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hwache · Магазин десертов</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#faf8f3;color:#263c35;font:16px Arial,sans-serif}
+header,main{max-width:1120px;margin:auto;padding:26px 24px}header,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{border-bottom:1px solid #d6ddd4}strong{font: bold 32px Georgia;letter-spacing:-1px}strong:before{content:"✿";color:#c05048;margin-right:8px}
+h1{font:46px Georgia;margin:14px 0 28px}h2{font:26px Georgia;margin:0 0 20px}
+button,input{font:inherit;padding:12px 17px;border-radius:12px;border:1px solid #d7ddd7;background:white;color:inherit;max-width:100%}
+button{color:white;background:#235444;cursor:pointer;border:none}button:hover{background:#356e5d;color:white}button.alt{background:#e8efe7;color:#235444}
+.grid{display:grid;grid-template-columns:2fr 1fr;gap:24px}.cards{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+article,aside,form{padding:24px;border:1px solid #e6e5dc;background:white;border-radius:20px;align-self:start}
+article{padding:14px}article .row{padding:16px 5px 3px}aside .row{padding:14px 0;border-bottom:1px solid #eee}
+label,input{display:block;width:100%}input{margin:8px 0 18px}form{max-width:520px}
+small,p{color:#60766c;line-height:1.55}small{font-size:14px}#msg{color:#ac453d}nav{flex-wrap:wrap}
+.art{height:186px;border-radius:14px;background:#f8e4e1;display:grid;place-items:center;overflow:hidden}
+.art:after{content:"";width:114px;height:96px;border-radius:60% 60% 46% 46%;background:radial-gradient(ellipse at 34% 20%,#fff5ee,#f5b2ae 60%,#c77d7e);box-shadow:0 14px 12px -8px #72333855,54px -21px 0 -12px #fff9f0,-51px -16px 0 -9px #b1c994}
+.drink{background:#e6eed4}.drink:after{width:85px;height:123px;border-radius:7px 7px 25px 25px;border:5px solid #fffc;background:radial-gradient(circle at 65% 45%,#fff6ac 19%,#fffc 20% 22%,#ecc634 23% 25%,transparent 26%),linear-gradient(transparent 15%,#f8e478 15%,#f5c34b);box-shadow:0 12px 15px -9px #53632d66;transform:rotate(7deg)}
+.wide{width:100%;margin-top:16px}#search{max-width:350px}.line{padding:14px 0;border-top:1px solid #ddd}
+@media(max-width:760px){.grid,.cards{grid-template-columns:1fr}header{flex-wrap:wrap}nav{gap:4px}button{padding:10px}h1{font-size:36px}}
+</style>
+<header><strong>Hwache</strong><nav id="nav"></nav></header>
+<main><div id="msg" role="status"></div><section id="view"></section></main>
+<script>
+const profiles=true
+let token=sessionStorage.getItem('token'), user, products, cart
+const el=id=>document.getElementById(id)
+const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const money=n=>n.toLocaleString('ru-RU')+' руб.'
+async function api(path,method='GET',data){
+ const headers={'Content-Type':'application/json'}
+ if(token) headers.Authorization='Bearer '+token
+ const r=await fetch('/api/'+path,{method,headers,body:JSON.stringify(data)})
+ if(!r.ok){
+  if(r.status===401 && token){sessionStorage.clear();token=null;login()}
+  throw Error(({400:'Проверьте данные',401:'Войдите в аккаунт или проверьте пароль',409:'Данные изменились или адрес уже занят',422:'Заполните профиль для доставки'})[r.status]||'Ошибка '+r.status)
+ }
+ return r.status===204?null:r.json()
+}
+window.onunhandledrejection=e=>el('msg').textContent=e.reason.message
+function page(title,html){
+ el('msg').textContent=''
+ el('nav').innerHTML=token?'<button class="alt" onclick="shop()">Меню</button><button class="alt" onclick="orders()">Заказы</button>'+(profiles?'<button class="alt" onclick="profile()">Профиль</button>':'')+'<button onclick="logout()">Выйти</button>':''
+ el('view').innerHTML='<h1>'+title+'</h1>'+html
+}
+function login(register=false){
+ page(register?'Регистрация':'Вход в магазин',`<form id="auth"><label>Электронная почта<input type="email" name="email" required></label><label>Пароль<input type="password" name="password" minlength="8" maxlength="128" required></label><div class="row"><button>${register?'Создать аккаунт':'Войти'}</button><button type="button" class="alt" onclick="login(${!register})">${register?'Вход':'Регистрация'}</button></div></form>`)
+ el('auth').onsubmit=async e=>{
+  e.preventDefault()
+  const data=Object.fromEntries(new FormData(e.target))
+  if(register)await api('users/register','POST',data)
+  token=(await api('users/login','POST',data)).token
+  sessionStorage.setItem('token',token)
+  if(profiles&&register)await profile()
+  else await shop()
+ }
+}
+async function logout(){
+ if(profiles)await api('users/logout','POST')
+ sessionStorage.removeItem('token');token=null;login()
+}
+async function shop(){
+ [products,cart]=await Promise.all([api('products'),api('cart')])
+ page('Десерты и напитки',`<div class="grid"><div><input id="search" placeholder="Поиск по меню" oninput="catalog()"><div class="cards" id="cards"></div></div><aside><h2>Корзина</h2><div id="basket"></div></aside></div>`)
+ catalog()
+ let total=0
+ el('basket').innerHTML=cart.map(i=>{
+  const p=products.find(x=>x.id===i.productId)
+  const sum=(p?.price||0)*i.quantity
+  total+=sum
+  return `<div class="row"><div>${esc(p?.name||'Недоступно')} × ${i.quantity}<br><small>${money(sum)}</small></div><button class="alt" onclick="change(${i.productId},-1)">−</button></div>`
+ }).join('')+(cart.length?`<div class="row"><b>Итого</b><b>${money(total)}</b></div><button class="wide" onclick="checkout()">Оформить заказ</button>`:'<p>Добавьте товар из меню</p>')
+}
+function catalog(){
+ el('cards').innerHTML=products.filter(p=>p.name.toLowerCase().includes(el('search').value.toLowerCase())).map(p=>`<article><div class="art ${p.name==='Лимонад'?'drink':''}"></div><div class="row"><div><b>${esc(p.name)}</b><br><small>${money(p.price)}</small></div><button onclick="change(${p.id},1)">Добавить</button></div></article>`).join('')
+}
+async function change(id,delta){
+ const quantity=(cart.find(i=>i.productId===id)?.quantity||0)+delta
+ await api('cart/'+id,quantity?'PUT':'DELETE',quantity?{quantity}:undefined)
+ await shop()
+}
+async function checkout(){await api('orders','POST');await orders()}
+async function orders(){
+ const list=await api('orders')
+ page('Мои заказы',list.map(o=>`<article><div class="row"><h2>Заказ № ${o.id.slice(0,8)}</h2><b>${money(o.total)}</b></div>${o.lines.map(l=>`<div class="line">${esc(l.name)} × ${l.quantity} · ${money(l.price*l.quantity)}</div>`).join('')}${profiles?`<p>Доставка · ${esc(o.recipient)}, ${esc(o.address)}</p>`:''}</article><br>`).join('')||'Пока нет заказов')
+}
+async function profile(){
+ user=await api('users/me')
+ page('Мой профиль',`<div class="grid"><form id="edit"><h2>Данные для доставки</h2><label>Получатель<input name="name" maxlength="80" required value="${esc(user.name)}"></label><label>Адрес доставки<input name="address" maxlength="250" required value="${esc(user.address)}"></label><button>Сохранить</button></form><aside><h2>Аккаунт</h2><b>${esc(user.email)}</b><p>Новый адрес будет использоваться при оформлении следующих заказов.</p></aside></div>`)
+ el('edit').onsubmit=async e=>{
+  e.preventDefault()
+  await api('users/me','PUT',Object.fromEntries(new FormData(e.target)))
+  el('msg').textContent='Профиль сохранён'
+ }
+}
+token?shop():login()
+</script>
+</html>
